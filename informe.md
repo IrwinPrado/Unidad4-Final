@@ -1,0 +1,104 @@
+# Informe Final — Unidad IV: Desempeño, Optimización y Monitoreo de Bases de Datos
+
+* **Alumno:** Irwin Gabriel Martinez Prado
+* **Motores utilizados:** PostgreSQL 16 (Docker: `postgres-practica`) y MongoDB 7.0.43 (Docker: `mongo-practica`)
+* **Bases de datos:** `bdventas` (PostgreSQL, 50,000 registros) y `BDventas` (MongoDB, 3 documentos iniciales)
+
+---
+
+## Laboratorio 4.1 · Diagnóstico inicial
+
+* **Objetivo:** Medir la línea base de rendimiento, planes de ejecución, sesiones activas y uso de recursos en ambos motores.
+* **PostgreSQL (`bdventas`):** Consulta `SELECT * FROM ventas WHERE idcliente = 101;` usando `EXPLAIN (ANALYZE, BUFFERS)`.
+* **MongoDB (`BDventas`):** Consulta `db.ventas.find({idcliente: 101}).explain("executionStats");` y revisión de `opcounters`, `connections`, `mem` (157 MB resident / 586 MB virtual) y `db.stats()`.
+* **Hipótesis de cuello de botella:**
+  1. Falta de índice en `idcliente`, obligando a un escaneo completo (`Seq Scan` / `COLLSCAN`) en ambas bases.
+  2. Posible saturación de lecturas/memoria conforme crezca el volumen de datos sin estrategias de proyección ni paginación.
+
+---
+
+## Laboratorio 4.2 · Optimización comparativa
+
+### Tabla comparativa (Antes vs. Después)
+
+| Motor | Prueba | Plan / Etapa | Tiempo | Filas / Docs examinados | Devueltos | Buffers / Tamaño |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **PostgreSQL 16** | **Antes:** `SELECT *` con `DATE(fecha_venta)` | `Seq Scan` | **19.267 ms** (plan: 2.222 ms) | 50,000 (49,939 descartadas) | 61 filas (width 36) | `shared hit=422` |
+| **PostgreSQL 16** | **Después:** Rango de fechas + proyección (`id, idcliente, importe`) | `Seq Scan` | **6.333 ms** (plan: 0.737 ms) | 50,000 (49,939 descartadas) | 61 filas (width 15) | `shared hit=422` |
+| **MongoDB 7.0.43** | **Antes:** `find({estado: "Pagada"})` | `COLLSCAN` | **0 ms** | 3 docs (`totalKeysExamined: 0`) | 2 docs | `size: 340 B` / `storageSize: 20,480 B` |
+| **MongoDB 7.0.43** | **Después:** Con proyección `{idcliente: 1, importe: 1, _id: 0}` | `PROJECTION_SIMPLE` + `COLLSCAN` | **0 ms** | 3 docs (`totalKeysExamined: 0`) | 2 docs | `avgObjSize: 113 B` |
+
+### Interpretación y conclusión
+* **PostgreSQL:** Aunque ambos planes realizaron un `Seq Scan` leyendo los mismos **422 buffers** (aún sin índice en `fecha_venta`), al eliminar la función `DATE()` y limitar las columnas proyectadas (el ancho bajó de **36 bytes** a **15 bytes**), el tiempo de ejecución se redujo de **19.267 ms a 6.333 ms** (**~3 veces más rápido**). Además, la consulta por rango queda preparada para aprovechar un índice.
+* **MongoDB:** Con solo 3 documentos, ambos `explain` responden en **0 ms** mediante `COLLSCAN`. La mejora se refleja en la etapa `PROJECTION_SIMPLE`, que evita enviar campos innecesarios (como `_id`) hacia la aplicación.
+
+---
+
+## Laboratorio 4.3 · Diseño y evaluación de índices
+
+### Índices creados
+* **PostgreSQL (`bdventas`):**
+  * Índice simple: `idx_ventas_cliente` sobre `ventas(idcliente)`
+  * Índice compuesto: `idx_ventas_estado_fecha` sobre `ventas(estado, fecha_venta)`
+* **MongoDB (`BDventas`):**
+  * Índice simple: `idcliente_1` (`{ idcliente: 1 }`)
+  * Índice compuesto: `estado_1_fecha_venta_1` (`{ estado: 1, fecha_venta: 1 }`)
+
+### Tabla comparativa (Sin índice vs. Con índice)
+
+| Motor | Consulta | Plan / Etapa (Antes) | Tiempo / Docs (Antes) | Plan / Etapa (Después) | Tiempo / Docs (Después) | Mejora observada |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **PostgreSQL 16** | `idcliente = 101` | `Seq Scan` (referencia previa en Lab 4.1) | 422 buffers leídos (50,000 filas) | `Bitmap Heap Scan` + `Bitmap Index Scan` (`idx_ventas_cliente`) | **0.310 ms** (plan: 1.066 ms) / `shared hit=27 read=2` | Reducción drástica de buffers (de 422 a 29) y respuesta sub-milisegundo |
+| **PostgreSQL 16** | `estado = 'Pagada' AND fecha_venta >= '2026-01-01'` | `Seq Scan` | **23.478 ms** (plan: 4.174 ms) / 50,000 filas (`shared hit=422`, 37,976 descartadas) | `Bitmap Heap Scan` + `Bitmap Index Scan` (`idx_ventas_estado_fecha`) | **3.351 ms** (plan: 0.145 ms) / 12,024 filas (`shared hit=422 read=13`) | **~7 veces más rápido** (de 23.478 ms a 3.351 ms) |
+| **MongoDB 7.0.43** | `{estado: "Pagada", fecha_venta: {$gte: ISODate("2026-01-01")}}` | `COLLSCAN` | **0 ms** / 3 docs examinados (`totalKeysExamined: 0`) | `FETCH` + `IXSCAN` (`estado_1_fecha_venta_1`) | **1 ms** / 2 llaves y 2 docs examinados | **100% de eficiencia**: solo examinó los 2 documentos devueltos |
+
+### Interpretación y conclusión
+* **PostgreSQL:** El índice compuesto **`idx_ventas_estado_fecha`** eliminó el escaneo secuencial de las 50,000 filas y redujo el tiempo de ejecución de **23.478 ms a 3.351 ms** (~7× más rápido). Para `idcliente = 101`, el índice simple **`idx_ventas_cliente`** logró responder en **0.310 ms** leyendo únicamente **27 bloques de tabla + 2 del índice**.
+* **MongoDB:** Con el índice compuesto **`estado_1_fecha_venta_1`**, el optimizador reemplazó `COLLSCAN` por `IXSCAN` + `FETCH`, logrando examinar exactamente las **2 llaves y 2 documentos** necesarios para devolver los **2 resultados**.
+
+---
+
+## Laboratorio 4.4 · Monitoreo de consultas lentas, estadísticas de índices y uso de memoria
+
+### PostgreSQL (`bdventas`)
+
+#### 1. Uso y tamaño de los índices (`pg_stat_user_indexes`)
+| Índice | Veces usado (`idx_scan`) | Filas leídas (`idx_tup_read`) | Tamaño |
+| :--- | :--- | :--- | :--- |
+| `ventas_pkey` | 0 | 0 | 1,112 kB |
+| `idx_ventas_cliente` | 1 | 28 | 392 kB |
+| `idx_ventas_estado_fecha` | 1 | 12,024 | 392 kB |
+
+#### 2. Tamaño de la tabla vs. índices y eficiencia de caché
+* **Tamaño de la tabla (`ventas`):** `3,408 kB`
+* **Tamaño total de índices:** `1,896 kB` (aproximadamente el 35.7% del tamaño total)
+* **Tamaño total de la relación:** `5,304 kB`
+* **Ratio de acierto en caché (`ratio_cache`):** `1.00000000000000000000` (**100%** de las lecturas se resolvieron desde memoria RAM sin requerir lecturas de disco).
+
+---
+
+### MongoDB (`BDventas`)
+
+#### 1. Estadísticas de índices (`$indexStats`)
+| Índice | Llave | Accesos (`ops`) | Monitoreado desde (`since`) |
+| :--- | :--- | :--- | :--- |
+| `_id_` | `{ _id: 1 }` | 0 | `2026-12-18T06:13:07.625Z` |
+| `estado_1_fecha_venta_1` | `{ estado: 1, fecha_venta: 1 }` | 0 | `2026-12-18T06:37:35.706Z` |
+| `idcliente_1` | `{ idcliente: 1 }` | 0 | `2026-12-18T06:37:35.687Z` |
+
+*(Nota: Los contadores en `0` se deben a que las consultas de evaluación se ejecutaron con `explain()`, el cual no incrementa el contador de operaciones reales en `$indexStats`.)*
+
+#### 2. Database Profiler
+* Se activó temporalmente el perfilador en nivel 2 (`db.setProfilingLevel(2)`), se ejecutó `db.ventas.find({ estado: "Pagada" }).toArray()`, se consultó `db.system.profile` y posteriormente se desactivó (`db.setProfilingLevel(0)`), confirmando `{ was: 2, slowms: 100, sampleRate: 1, ok: 1 }`.
+
+---
+
+### Interpretación y conclusión
+* **PostgreSQL:** La tabla `ventas` mantiene un **`ratio_cache` de 1.0 (100%)**, lo que indica un desempeño óptimo en memoria para el volumen actual de 50,000 registros. Los índices secundarios ocupan poco espacio (**392 kB** cada uno) y ya registran uso efectivo en `pg_stat_user_indexes`.
+* **MongoDB:** La combinación de `$indexStats` y el `Database Profiler` (`slowms: 100`) permite auditar qué índices están recibiendo carga real y detectar consultas lentas sin impactar el rendimiento al desactivar el nivel 2 tras el diagnóstico.
+
+### Evidencias
+![Uso de índices en PostgreSQL](evidencias/lab44_pg_indices_uso.png)
+![Tamaño de tabla y ratio de caché en PostgreSQL](evidencias/lab44_pg_tablas_tamano.png)
+![Estadísticas de índices en MongoDB](evidencias/lab44_mongo_index_stats.png)
+![Database Profiler en MongoDB](evidencias/lab44_mongo_profiler.png)
