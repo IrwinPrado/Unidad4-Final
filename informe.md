@@ -204,3 +204,12 @@
 * **Comando de restauración (en caso de recuperación):**
   ```cmd
   docker exec -i postgres-practica pg_restore -U postgres -d bdventas --clean --if-exists /tmp/bdventas.backup
+
+## Conclusión General — Unidad IV
+
+A lo largo de los laboratorios **4.1 al 4.7**, se evaluó, optimizó y aseguró la operación de **PostgreSQL 16** (`bdventas`, 50,000 registros) y **MongoDB 7.0.43** (`BDventas`, 3 documentos) desplegados en Docker:
+
+1. **Diagnóstico y optimización de consultas (Labs 4.1 y 4.2):** En PostgreSQL, sustituir funciones sobre columnas (`DATE()`) por rangos de fecha y limitar la proyección redujo el tiempo de ejecución de **19.267 ms a 6.333 ms** (~3× más rápido). En MongoDB, el uso de proyecciones eliminó el envío de campos innecesarios (`PROJECTION_SIMPLE`).
+2. **Estrategia de indexación (Lab 4.3):** La creación de índices simples y compuestos transformó escaneos completos (`Seq Scan` / `COLLSCAN`) en búsquedas indexadas (`Bitmap Index Scan` / `IXSCAN`), logrando mejoras de **~7× en PostgreSQL** (de **23.478 ms a 3.351 ms**) y una eficiencia del **100% en MongoDB** al examinar únicamente las llaves y documentos devueltos.
+3. **Monitoreo, tuning e integridad (Labs 4.4, 4.5 y 4.6):** PostgreSQL mantuvo un **`ratio_cache` del 100%** con `0` tuplas muertas tras `VACUUM ANALYZE`, y sus índices conservaron **1,896 kB** después de `REINDEX`. MongoDB confirmó consistencia total con `validate({ full: true })` (`valid: true`), `0` bytes liberados tras `compact` y amplio margen de caché en WiredTiger (**0.104 MB** usados de **3,259 MB**).
+4. **Respaldo y recuperación (Lab 4.7):** Se generaron y verificaron respaldos lógicos portables en ambos motores (`bdventas.backup` de **651,340 bytes** y `backup_mongo\BDventas` de **775 bytes**), dejando documentado el procedimiento de restauración ante fallos.
