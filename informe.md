@@ -189,3 +189,18 @@
 ![REINDEX TABLE en PostgreSQL](evidencias/lab46_pg_reindex.png)
 ![Validación de integridad en MongoDB](evidencias/lab46_mongo_validate.png)
 ![Compactación en MongoDB](evidencias/lab46_mongo_compact.png)
+
+---
+
+## Laboratorio 4.7 · Respaldo, restauración y plan de recuperación
+
+### 1. Respaldo lógico en PostgreSQL 16 (`postgres-practica`)
+* **Comando ejecutado:** `docker exec postgres-practica pg_dump -U postgres -d bdventas -F c -f /tmp/bdventas.backup`
+* **Extracción al equipo anfitrión:** `docker cp postgres-practica:/tmp/bdventas.backup .\bdventas.backup`
+* **Verificación del archivo:**
+  * Nombre: `bdventas.backup`
+  * Tamaño: **651,340 bytes** (~651 kB)
+  * Formato: Custom (`-F c`), comprimido e ideal para restauración selectiva con `pg_restore`.
+* **Comando de restauración (en caso de recuperación):**
+  ```cmd
+  docker exec -i postgres-practica pg_restore -U postgres -d bdventas --clean --if-exists /tmp/bdventas.backup
