@@ -146,3 +146,46 @@
 ![Ajuste de work_mem en sesión PostgreSQL](evidencias/lab45_pg_tuning_sesion.png)
 ![Caché de WiredTiger en MongoDB](evidencias/lab45_mongo_wiredtiger.png)
 ![Parámetros de ordenamiento y conexiones en MongoDB](evidencias/lab45_mongo_parametros.png)
+
+---
+
+## Laboratorio 4.6 · Mantenimiento, limpieza y verificación de integridad
+
+### 1. PostgreSQL 16 (`bdventas`)
+
+* **`VACUUM (VERBOSE, ANALYZE) ventas;`:**
+  * **Páginas:** `422` en total (`0` eliminadas, `1` escaneada — 0.24%).
+  * **Tuplas:** `50,000` vivas (`n_live_tup`), `0` muertas (`n_dead_tup`), `0` eliminadas.
+  * **Muestreo de análisis:** `422 de 422` páginas escaneadas, muestra de `30,000` filas, estimación total de `50,000`.
+  * **Uso de buffers:** `13 hits, 0 misses, 0 dirtied` (tiempo transcurrido: `0.00 s`).
+  * **Marcas de tiempo registradas:**
+    * `last_vacuum`: `2026-12-18 07:14:15.891716+00`
+    * `last_autovacuum`: `2026-12-18 06:04:19.010803+00`
+    * `last_analyze`: `2026-12-18 07:14:15.999728+00`
+* **`REINDEX TABLE ventas;`:**
+  * Reconstrucción completada sin errores.
+  * **Tamaño total de índices tras `REINDEX`:** `1896 kB` (igual al tamaño previo del Lab 4.4, confirmando que no había fragmentación ni *bloat* en los índices).
+
+---
+
+### 2. MongoDB 7.0.43 (`BDventas`)
+
+* **Validación de integridad (`db.ventas.validate({ full: true });`):**
+  * **Estado general:** `valid: true`, `repaired: false`, `ok: 1`.
+  * **Registros e índices:** `nrecords: 3`, `nIndexes: 3`.
+  * **Llaves por índice (`keysPerIndex`):** `_id_: 3`, `estado_1_fecha_venta_1: 3`, `idcliente_1: 3` (todos con `valid: true`).
+  * **Errores y advertencias:** `nInvalidDocuments: 0`, `nNonCompliantDocuments: 0`, `warnings: []`, `errors: []`, `extraIndexEntries: []`, `missingIndexEntries: []`, `corruptRecords: []`.
+* **Compactación (`db.runCommand({ compact: "ventas" });`):**
+  * Resultado: `{ bytesFreed: 0, ok: 1 }`, confirmando que la colección no tenía espacio fragmentado pendiente por liberar.
+
+---
+
+### Interpretación y conclusión
+* **PostgreSQL:** La tabla `ventas` mantiene sus `50,000` tuplas íntegras sin registros muertos (`n_dead_tup = 0`), y sus índices conservaron exactamente `1896 kB` después de `REINDEX`.
+* **MongoDB:** La validación completa (`full: true`) confirmó consistencia total entre los `3` documentos y los `3` índices sin registros corruptos ni entradas huérfanas, y `compact` finalizó correctamente con `bytesFreed: 0`.
+
+### Evidencias
+![VACUUM ANALYZE en PostgreSQL](evidencias/lab46_pg_vacuum.png)
+![REINDEX TABLE en PostgreSQL](evidencias/lab46_pg_reindex.png)
+![Validación de integridad en MongoDB](evidencias/lab46_mongo_validate.png)
+![Compactación en MongoDB](evidencias/lab46_mongo_compact.png)
