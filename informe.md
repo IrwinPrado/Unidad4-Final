@@ -1,6 +1,6 @@
 # Informe Final — Unidad IV: Desempeño, Optimización y Monitoreo de Bases de Datos
 
-* **Alumno:** Irwin Gabriel Martinez Prado
+* **Alumno:** Irwin Gabriel Martinez Prado y Sergio de Jesus Coronel Beltran
 * **Motores utilizados:** PostgreSQL 16 (Docker: `postgres-practica`) y MongoDB 7.0.43 (Docker: `mongo-practica`)
 * **Bases de datos:** `bdventas` (PostgreSQL, 50,000 registros) y `BDventas` (MongoDB, 3 documentos iniciales)
 
