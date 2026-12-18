@@ -102,3 +102,47 @@
 ![Tamaño de tabla y ratio de caché en PostgreSQL](evidencias/lab44_pg_tablas_tamano.png)
 ![Estadísticas de índices en MongoDB](evidencias/lab44_mongo_index_stats.png)
 ![Database Profiler en MongoDB](evidencias/lab44_mongo_profiler.png)
+
+---
+
+## Laboratorio 4.5 · Tuning y ajuste de parámetros del motor
+
+### 1. Parámetros actuales en PostgreSQL 16 (`bdventas`)
+
+| Parámetro | Valor actual (`setting`) | Unidad | Equivalencia / Descripción |
+| :--- | :--- | :--- | :--- |
+| `effective_cache_size` | `524288` | `8kB` | **4 GB** (estimación de caché total del SO + PostgreSQL para el planificador) |
+| `maintenance_work_mem` | `65536` | `kB` | **64 MB** (memoria máxima para operaciones de mantenimiento como `VACUUM` o `CREATE INDEX`) |
+| `max_connections` | `100` | — | Máximo de conexiones concurrentes permitidas |
+| `random_page_cost` | `4` | — | Costo estimado de lectura aleatoria en disco (valor por defecto orientado a HDD) |
+| `shared_buffers` | `16384` | `8kB` | **128 MB** (memoria compartida dedicada a buffers de PostgreSQL) |
+| `work_mem` | `4096` | `kB` | **4 MB** (memoria máxima por operación de ordenamiento o hash) |
+
+* **Ajuste temporal de sesión probado:** Se ejecutó `SET work_mem = '32MB';` para evaluar el comportamiento de la consulta de ordenamiento (`SELECT id, idcliente, importe, fecha_venta FROM ventas ORDER BY importe DESC LIMIT 5000;`), multiplicando por 8 la memoria disponible por sesión para operaciones `Sort` sin afectar el resto del servidor.
+
+---
+
+### 2. Parámetros actuales en MongoDB 7.0.43 (`BDventas`)
+
+* **Caché de WiredTiger:**
+  * **Máximo configurado (`maximum bytes configured`):** `3,259 MB` (~**3.18 GB**)
+  * **En uso actualmente (`bytes currently in the cache`):** `0.104 MB` (menos del 0.01% de la caché asignada)
+* **Límite de memoria para ordenamientos (`internalQueryMaxBlockingSortMemoryUsageBytes`):** `104,857,600` bytes (**100 MB**)
+* **Conexiones (`serverStatus().connections`):**
+  * Actuales (`current`): `6`
+  * Disponibles (`available`): `96,531`
+  * Creadas en total (`totalCreated`): `17`
+  * Activas (`active`): `2`
+  * Rechazadas (`rejected`): `0`
+
+---
+
+### 3. Recomendaciones de tuning
+* **PostgreSQL:** Para un entorno con SSD en contenedor, se recomienda ajustar `random_page_cost` de `4` a `1.1` para favorecer el uso de índices, e incrementar `shared_buffers` al ~25% de la RAM asignada al contenedor en cargas de producción.
+* **MongoDB:** Con solo `0.104 MB` en caché de los `3,259 MB` configurados y `96,531` conexiones disponibles, el contenedor tiene amplio margen para crecer sin riesgo de expulsiones frecuentes de caché ni saturación de conexiones.
+
+### Evidencias
+![Parámetros clave en PostgreSQL](evidencias/lab45_pg_parametros.png)
+![Ajuste de work_mem en sesión PostgreSQL](evidencias/lab45_pg_tuning_sesion.png)
+![Caché de WiredTiger en MongoDB](evidencias/lab45_mongo_wiredtiger.png)
+![Parámetros de ordenamiento y conexiones en MongoDB](evidencias/lab45_mongo_parametros.png)
